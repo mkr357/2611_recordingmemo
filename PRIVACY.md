@@ -8,7 +8,7 @@ drive2notion은 사용자가 **자기 PC에 직접 설치해 혼자 쓰는 프�
 
 | 무엇을 | 어디서 처리되나 | 어디에 남나 |
 |---|---|---|
-| Drive 녹음 파일(M4A·MP3) | 사용자 PC에서 받아쓰기 | 받아쓰기가 끝나면 PC에서 바로 지움 |
+| Drive 녹음 파일(M4A·MP3) | 사용자 PC에서 받아쓰기·화자 분리 | 받아쓰기가 끝나면 PC에서 바로 지움 |
 | 받아쓴 글(전사문) | Anthropic(Claude)에서 정리 | PC에 30일, Notion 페이지에 계속 |
 | 정리 결과(제목·요약·할 일) | 사용자의 Notion | Notion 페이지, PC에 30일 |
 | Google 로그인 토큰 | 사용자 PC | PC (권한을 취소하거나 지울 때까지) |
@@ -34,19 +34,25 @@ drive2notion은 사용자가 **자기 PC에 직접 설치해 혼자 쓰는 프�
 1. **받아쓰기(음성 인식): 사용자의 PC**
    녹음은 사용자 PC 안에서 Whisper로 받아 적습니다. Mac은 mlx-whisper, Windows는 faster-whisper를 씁니다. 녹음 파일은 다른 음성 인식 서비스로 보내지 않습니다. 처음 실행할 때 Whisper 모델 파일을 Hugging Face에서 내려받지만, 이때 사용자 정보는 보내지 않습니다.
 
-2. **정리: Anthropic (Claude)**
+2. **화자 분리(누가 말했는지 구분): 사용자의 PC**
+   여러 사람이 말한 녹음은 목소리가 같은 구간끼리 묶어 "화자 1", "화자 2"로 표시합니다. 오픈소스 sherpa-onnx로 PC 안에서만 처리하며, 목소리 정보를 밖으로 보내거나 따로 저장하지 않습니다. 처음 실행할 때 모델 파일 2개를 GitHub(k2-fsa/sherpa-onnx 공개 릴리스)에서 내려받지만, 이때 사용자 정보는 보내지 않습니다. 설정(`config.toml`의 `[diarization] enabled = false`)으로 끌 수 있습니다.
+
+3. **정리: Anthropic (Claude)**
    사용자가 자기 PC에서 로그인한 Claude Code 계정을 통해 아래 내용만 Anthropic에 보냅니다.
-   - 받아 적은 글(전사문)
+   - 받아 적은 글(전사문). 화자 분리를 했으면 줄마다 "화자 1" 같은 표시가 붙습니다.
    - 녹음 파일 이름, 녹음 시각, 녹음 길이
    - 사용자가 설정 파일에 적은 용어 목록(있을 때만)
 
+   Claude는 전사문 내용(자기소개, 서로 부르는 호칭 등)만 보고 화자가 누구인지 추정합니다. 목소리는 보내지 않습니다.
+
    **녹음 파일 자체는 보내지 않습니다.** 정리하는 동안 Claude가 PC에서 명령을 실행하거나 파일을 읽지 못하도록 모든 도구를 꺼 둡니다. Anthropic이 이 내용을 어떻게 다루는지는 사용자의 Anthropic 계정 설정과 [Anthropic 개인정보처리방침](https://www.anthropic.com/legal/privacy)을 따릅니다.
 
-3. **저장: 사용자의 Notion**
+4. **저장: 사용자의 Notion**
    사용자가 지정한 Notion 부모 페이지 아래에 녹음 하나당 페이지를 하나 만듭니다. 페이지에는 아래 내용이 들어갑니다.
    - 제목, 요약, 주요 내용, 결정 사항, 할 일
    - 원본 파일 이름, 녹음 시각과 길이, Drive 파일 링크
-   - 받아 적은 글 전체
+   - 받아 적은 글 전체 (화자 분리를 했으면 화자 표시 포함)
+   - 화자별로 추정한 이름과 그 근거 (화자 분리를 했을 때만)
 
 ## 3. PC에 남는 것
 
@@ -57,7 +63,8 @@ drive2notion은 사용자가 **자기 PC에 직접 설치해 혼자 쓰는 프�
 | Google 로그인 토큰 | `~/.config/drive2notion/google-token.json` (Windows: `C:\Users\<사용자>\.config\drive2notion\`) | Drive 접근용 토큰 | 사용자가 지울 때까지 |
 | 연결 설정 | 프로그램 폴더의 `.env` | Google 클라이언트 ID·비밀번호, Notion 토큰, 폴더·페이지 ID | 사용자가 지울 때까지 |
 | 내려받은 녹음 | `data/tmp/` | 받아쓰기용 임시 파일 | 받아쓰기가 끝나면 바로 삭제 (남은 임시 파일은 하루 뒤 삭제) |
-| 전사문·정리 결과·Notion 미리보기 | `data/transcripts/`, `data/summaries/`, `data/notion_preview/` | 받아 적은 글, 정리 결과 | 처리가 끝난 뒤 30일 |
+| 전사문·정리 결과·Notion 미리보기 | `data/transcripts/`, `data/summaries/`, `data/notion_preview/` | 받아 적은 글(화자 표시 포함), 정리 결과(추정한 화자 이름 포함) | 처리가 끝난 뒤 30일 |
+| 모델 파일 | `~/.cache/huggingface/`, `~/.cache/drive2notion/diarization/` | 받아쓰기·화자 분리 모델 (개인정보 없음) | 사용자가 지울 때까지 |
 | 처리 기록 | `data/state.db` | 파일 이름, Drive 파일 ID·링크, MD5, 처리 단계, 오류 메시지, Notion 페이지 주소 | 사용자가 지울 때까지 (같은 파일을 두 번 처리하지 않으려고 남김) |
 | 실행 로그 | `data/logs/` | 처리한 파일 이름, 정리 제목, 진행 상황과 오류 | 파일 하나가 5MB를 넘으면 새 파일로 바뀌고, 최대 6개까지 보관 |
 

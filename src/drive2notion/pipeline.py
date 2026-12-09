@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .audio import probe, supported_audio_suffix, to_wav
 from .config import Config
+from .diarize import add_speakers
 from .errors import AuthError, NeedsReviewError, PermanentError, PipelineError, QuotaError
 from .notion import (
     NotionWriter,
@@ -165,6 +166,14 @@ class Pipeline:
                 timeout_factor=self.cfg.whisper_timeout_factor,
                 timeout_min_sec=self.cfg.whisper_timeout_min_sec,
             )
+            if self.cfg.diarization_enabled:
+                t = add_speakers(
+                    t,
+                    wav,
+                    num_speakers=self.cfg.diarization_num_speakers,
+                    threshold=self.cfg.diarization_threshold,
+                )
+                self._transcript_path(rec).write_text(json.dumps(t.to_json(), ensure_ascii=False), encoding="utf-8")
         finally:
             wav.unlink(missing_ok=True)
         if rec.source == "drive":
@@ -182,11 +191,12 @@ class Pipeline:
             raise QuotaError("이번 실행에서 이미 사용량 한도에 걸려 정리를 건너뜁니다.")
         t = self._load_transcript(rec)
         result = summarize(
-            t.text,
+            t.labeled_text(),
             file_name=rec.name,
             recorded_at=rec.recorded_at,
             duration_sec=rec.duration_sec or 0,
             glossary=self.cfg.glossary,
+            speaker_count=t.speaker_count if t.has_speakers else 0,
             model=self.cfg.claude_model,
             max_turns=self.cfg.claude_max_turns,
             workdir=self.cfg.claude_workdir,
@@ -224,7 +234,8 @@ class Pipeline:
         meta = self._page_meta(rec)
         title = page_title(summary, meta)
         head = header_blocks(summary, meta)
-        paragraphs = [_block("paragraph", p) for p in transcript_paragraphs(transcript.segments)]
+        names = {s.label: s.name for s in summary.speakers if s.name}
+        paragraphs = [_block("paragraph", p) for p in transcript_paragraphs(transcript.segments, names=names)]
 
         if self.dry_run_notion or self.notion is None:
             preview = self.cfg.preview_dir / f"{rec.file_id}.json"

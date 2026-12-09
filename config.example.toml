@@ -13,6 +13,14 @@ min_age_minutes = 2
 model = "mlx-community/whisper-large-v3-mlx"
 language = "ko"
 
+[diarization]
+# 화자 분리: 여러 사람이 말한 녹음에서 "화자 1", "화자 2"를 구분합니다 (PC 안에서 처리).
+enabled = true
+# 0이면 사람 수를 자동으로 추정합니다. 참석자 수를 알면 숫자로 적는 게 더 정확합니다.
+num_speakers = 0
+# 한 사람이 여러 화자로 쪼개지면 값을 올리고(예: 0.6), 두 사람이 한 화자로 묶이면 내립니다(예: 0.4).
+threshold = 0.5
+
 [claude]
 # 구독 로그인으로 호출. 사용량을 아끼려면 "sonnet"
 model = "opus"

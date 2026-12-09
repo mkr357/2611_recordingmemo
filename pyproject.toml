@@ -8,10 +8,14 @@ dependencies = [
     "google-api-python-client>=2.150",
     "google-auth>=2.35",
     "google-auth-oauthlib>=1.5.0",
-    "mlx-whisper>=0.4",
+    "mlx-whisper>=0.4; sys_platform == 'darwin'",
+    "faster-whisper>=1.1; sys_platform != 'darwin'",
+    # PyAV 19는 faster-whisper 1.2.1이 쓰는 open(metadata_errors=...) 인자를 없앴다
+    "av>=11,<19; sys_platform != 'darwin'",
     "notion-client>=2.2",
     "pydantic>=2.9",
     "tenacity>=9.0",
+    "sherpa-onnx>=1.12",
 ]
 
 [project.scripts]

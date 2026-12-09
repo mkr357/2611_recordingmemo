@@ -46,7 +46,7 @@ def supported_audio_suffix(name: str, mime_type: str) -> str | None:
 def _tool(name: str) -> str:
     path = shutil.which(name) or (f"/opt/homebrew/bin/{name}" if Path(f"/opt/homebrew/bin/{name}").exists() else None)
     if not path:
-        raise PipelineError(f"{name}을(를) 찾을 수 없습니다. `brew install ffmpeg`로 설치하세요.")
+        raise PipelineError(f"{name}을(를) 찾을 수 없습니다. Mac은 `brew install ffmpeg`, Windows는 `winget install Gyan.FFmpeg`로 설치하세요.")
     return path
 
 

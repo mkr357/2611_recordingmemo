@@ -12,7 +12,6 @@
 from __future__ import annotations
 
 import argparse
-import fcntl
 import logging
 import sys
 from logging.handlers import RotatingFileHandler
@@ -53,16 +52,34 @@ class RunLock:
     def acquire(self) -> bool:
         self.fh = self.path.open("w")
         try:
-            fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if sys.platform == "win32":
+                import msvcrt
+
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self.fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
             return True
-        except BlockingIOError:
+        except (BlockingIOError, PermissionError, OSError):
             self.fh.close()
+            self.fh = None
             return False
 
     def release(self) -> None:
         if self.fh:
-            fcntl.flock(self.fh, fcntl.LOCK_UN)
+            if sys.platform == "win32":
+                import msvcrt
+
+                self.fh.seek(0)
+                msvcrt.locking(self.fh.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self.fh, fcntl.LOCK_UN)
             self.fh.close()
+            self.fh = None
 
 
 def _make_notion(cfg: Config, no_notion: bool):  # noqa: ANN202

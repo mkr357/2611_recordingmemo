@@ -69,8 +69,55 @@ def fmt_ts(seconds: float) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
-def transcript_paragraphs(segments: list[Segment], target: int = PARAGRAPH_TARGET) -> list[str]:
-    """구간을 이어 붙여 target 자 이하 문단으로 만든다. 문단 앞에 시작 시각을 붙인다."""
+def speaker_label(label: str | None, names: dict[str, str] | None = None) -> str:
+    """'화자 1' → '화자 1 (김민수 팀장 추정)'. 추정한 이름이 없으면 표시 그대로."""
+    if not label:
+        return "화자 ?"
+    name = (names or {}).get(label)
+    return f"{label} ({name} 추정)" if name else label
+
+
+def _speaker_paragraphs(segments: list[Segment], target: int, names: dict[str, str] | None) -> list[str]:
+    """화자가 바뀔 때마다 새 문단. 같은 화자가 길게 말하면 target 자 단위로 나눈다."""
+    paragraphs: list[str] = []
+    turn: list[Segment] = []
+
+    def flush() -> None:
+        if not turn:
+            return
+        prefix = speaker_label(turn[0].speaker, names)
+        buf: list[str] = []
+        buf_len = 0
+        start = turn[0].start
+        for seg in turn:
+            pieces = split_text(seg.text, target) if len(seg.text) > target else [seg.text]
+            for piece in pieces:
+                if buf and buf_len + len(piece) + 1 > target:
+                    paragraphs.append(f"[{fmt_ts(start)}] {prefix}: " + " ".join(buf))
+                    buf, buf_len, start = [], 0, seg.start
+                buf.append(piece)
+                buf_len += len(piece) + 1
+        if buf:
+            paragraphs.append(f"[{fmt_ts(start)}] {prefix}: " + " ".join(buf))
+
+    for seg in segments:
+        if turn and seg.speaker != turn[-1].speaker:
+            flush()
+            turn = []
+        turn.append(seg)
+    flush()
+    return paragraphs
+
+
+def transcript_paragraphs(
+    segments: list[Segment], target: int = PARAGRAPH_TARGET, names: dict[str, str] | None = None
+) -> list[str]:
+    """구간을 이어 붙여 target 자 이하 문단으로 만든다. 문단 앞에 시작 시각을 붙인다.
+
+    화자 분리 결과가 있으면 화자가 바뀔 때마다 문단을 나누고 화자 표시를 붙인다.
+    """
+    if any(s.speaker for s in segments):
+        return _speaker_paragraphs(segments, target - 40, names)  # 화자 표시 길이 여유
     paragraphs: list[str] = []
     buf: list[str] = []
     buf_len = 0
@@ -139,6 +186,14 @@ def header_blocks(summary: Summary, meta: PageMeta) -> list[dict]:
         _block("callout", "\n".join(info), icon={"type": "emoji", "emoji": "🎙️"}, color="gray_background"),
         _block("heading_2", "요약"),
         _block("paragraph", summary.summary),
+    ]
+    if summary.speakers:
+        blocks.append(_block("heading_2", "참석자 (목소리로 자동 구분, 추정)"))
+        for s in summary.speakers:
+            who = s.name or "알 수 없음"
+            basis = f" — 근거: {s.basis}" if s.basis else ""
+            blocks.append(_block("bulleted_list_item", f"{s.label}: {who}{basis}"))
+    blocks += [
         _block("heading_2", "주요 포인트"),
         *[_block("bulleted_list_item", p) for p in summary.key_points],
     ]

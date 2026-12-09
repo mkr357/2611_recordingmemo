@@ -26,6 +26,12 @@ class ActionItem(BaseModel):
     due: str | None = None
 
 
+class SpeakerGuess(BaseModel):
+    label: str  # "화자 1"
+    name: str | None = None  # 추정한 이름·직함. 근거가 없으면 None
+    basis: str = ""  # 그렇게 추정한 근거
+
+
 class Summary(BaseModel):
     title: str = Field(max_length=80)
     summary: str
@@ -33,13 +39,14 @@ class Summary(BaseModel):
     decisions: list[str] = []
     action_items: list[ActionItem] = []
     uncertain_terms: list[str] = []
+    speakers: list[SpeakerGuess] = []
 
 
 # Claude에 넘길 JSON 스키마. 중첩 $ref 없이 직접 적는다.
 SUMMARY_SCHEMA: dict = {
     "type": "object",
     "additionalProperties": False,
-    "required": ["title", "summary", "key_points", "decisions", "action_items", "uncertain_terms"],
+    "required": ["title", "summary", "key_points", "decisions", "action_items", "uncertain_terms", "speakers"],
     "properties": {
         "title": {"type": "string", "description": "녹음 내용을 나타내는 30자 이내 제목"},
         "summary": {"type": "string", "description": "핵심 요약 2~3문장"},
@@ -59,6 +66,20 @@ SUMMARY_SCHEMA: dict = {
             },
         },
         "uncertain_terms": {"type": "array", "items": {"type": "string"}},
+        "speakers": {
+            "type": "array",
+            "description": "전사문에 '화자 N' 표시가 있을 때 화자마다 하나. 없으면 빈 배열",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "required": ["label", "name", "basis"],
+                "properties": {
+                    "label": {"type": "string", "description": "전사문의 표시 그대로, 예: 화자 1"},
+                    "name": {"type": ["string", "null"], "description": "추정한 이름·직함. 근거가 없으면 null"},
+                    "basis": {"type": "string", "description": "추정 근거 한 문장. 모르면 '근거 없음'"},
+                },
+            },
+        },
     },
 }
 
@@ -74,6 +95,12 @@ SYSTEM_PROMPT = """당신은 한국어 녹음 전사문을 정리하는 비서�
 - decisions: 녹음에서 결정된 사항. 없으면 빈 배열.
 - action_items: 해야 할 일. owner와 due는 녹음에서 직접 언급된 경우에만 채우고, 아니면 null로 둡니다. 할 일이 없으면 빈 배열.
 - uncertain_terms: 전사 오류로 보이는 단어나 표현. 없으면 빈 배열.
+- speakers: 전사문 줄 앞에 "화자 1:" 같은 표시가 있으면, 표시마다 누구인지 추정합니다.
+  - 표시는 목소리로 자동 구분한 것이라 틀릴 수 있습니다. 한 사람이 두 표시로 나뉘었거나 두 사람이 한 표시로 묶였다고 보이면 basis에 그렇게 적습니다.
+  - 근거로 쓸 수 있는 것: 자기소개, 다른 사람이 부르는 이름·호칭(예: 앞 사람이 "과장님" 하고 부른 뒤 대답한 사람), 말 내용에서 드러나는 역할, 고유명사 목록.
+  - 근거가 약하면 name을 null로 두고 지어내지 않습니다. 이름 대신 직함만 알 수 있으면 직함만 씁니다.
+  - 표시가 없으면 빈 배열.
+- summary, key_points, decisions, action_items에서 사람을 가리킬 때는 추정한 이름을 쓰되, 확실하지 않으면 "화자 1"처럼 표시를 그대로 씁니다.
 - 번역하지 않습니다. 한국어로 씁니다.
 - 결과는 지정된 JSON 스키마로만 돌려줍니다."""
 
@@ -89,13 +116,23 @@ class SummaryResult:
     duration_ms: int
 
 
-def build_prompt(transcript: str, *, file_name: str, recorded_at: str | None, duration_sec: float, glossary: list[str]) -> str:
+def build_prompt(
+    transcript: str,
+    *,
+    file_name: str,
+    recorded_at: str | None,
+    duration_sec: float,
+    glossary: list[str],
+    speaker_count: int = 0,
+) -> str:
     minutes = int(duration_sec // 60)
     lines = [
         f"원본 파일명: {file_name}",
         f"녹음 시각: {recorded_at or '알 수 없음'}",
         f"녹음 길이: 약 {minutes}분",
     ]
+    if speaker_count >= 2:
+        lines.append(f"화자 분리: 목소리로 {speaker_count}명을 자동 구분함 (틀릴 수 있음)")
     if glossary:
         lines.append(f"자주 나오는 고유명사(표기 참고용): {', '.join(glossary)}")
     lines.append("")
@@ -164,12 +201,18 @@ def summarize(
     model: str,
     max_turns: int,
     workdir: Path,
+    speaker_count: int = 0,
     retries: int = 1,
 ) -> SummaryResult:
     if os.environ.pop("ANTHROPIC_API_KEY", None):
         log.warning("ANTHROPIC_API_KEY가 설정돼 있어 지웠습니다. 구독 로그인으로 호출합니다.")
     prompt = build_prompt(
-        transcript, file_name=file_name, recorded_at=recorded_at, duration_sec=duration_sec, glossary=glossary
+        transcript,
+        file_name=file_name,
+        recorded_at=recorded_at,
+        duration_sec=duration_sec,
+        glossary=glossary,
+        speaker_count=speaker_count,
     )
     last: PipelineError | None = None
     for attempt in range(retries + 1):

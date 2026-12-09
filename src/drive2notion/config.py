@@ -31,6 +31,10 @@ class Config:
     whisper_language: str = "ko"
     whisper_timeout_factor: float = 0.5  # 녹음 길이 × 이 값 (초)
     whisper_timeout_min_sec: int = 600
+    # 화자 분리 (sherpa-onnx, PC 안에서 처리)
+    diarization_enabled: bool = True
+    diarization_num_speakers: int = 0  # 0이면 자동으로 추정, 알면 숫자로 지정
+    diarization_threshold: float = 0.5  # 작을수록 사람을 더 잘게 나눈다
     # Claude
     claude_model: str = "opus"
     claude_max_turns: int = 3
@@ -123,6 +127,7 @@ def load_config(root: Path | None = None) -> Config:
         drive = data.get("drive", {})
         whisper = data.get("whisper", {})
         claude = data.get("claude", {})
+        diar = data.get("diarization", {})
         notion = data.get("notion", {})
         ops = data.get("ops", {})
         cfg.drive_folder_id = drive.get("folder_id", cfg.drive_folder_id)
@@ -130,6 +135,10 @@ def load_config(root: Path | None = None) -> Config:
         cfg.min_age_minutes = drive.get("min_age_minutes", cfg.min_age_minutes)
         cfg.whisper_model = whisper.get("model", cfg.whisper_model)
         cfg.whisper_language = whisper.get("language", cfg.whisper_language)
+        cfg.whisper_timeout_factor = whisper.get("timeout_factor", cfg.whisper_timeout_factor)
+        cfg.diarization_enabled = bool(diar.get("enabled", cfg.diarization_enabled))
+        cfg.diarization_num_speakers = int(diar.get("num_speakers", cfg.diarization_num_speakers))
+        cfg.diarization_threshold = float(diar.get("threshold", cfg.diarization_threshold))
         cfg.claude_model = claude.get("model", cfg.claude_model)
         cfg.claude_max_turns = claude.get("max_turns", cfg.claude_max_turns)
         cfg.notion_parent_page_id = notion.get("parent_page_id", cfg.notion_parent_page_id)

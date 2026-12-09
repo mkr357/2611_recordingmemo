@@ -8,7 +8,7 @@ import re
 import subprocess
 import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .errors import NeedsReviewError, PipelineError
@@ -37,6 +37,14 @@ class Segment:
     start: float
     end: float
     text: str
+    speaker: str | None = None  # 화자 분리 결과 ("화자 1" 등). 분리하지 않았으면 None
+    # 단어별 시각 [{"start", "end", "word"}]. 화자 분리에만 쓰고 저장하지 않는다
+    words: list[dict] | None = field(default=None, repr=False)
+
+
+def _fmt_mmss(seconds: float) -> str:
+    s = int(seconds)
+    return f"{s // 3600}:{s % 3600 // 60:02d}:{s % 60:02d}" if s >= 3600 else f"{s // 60:02d}:{s % 60:02d}"
 
 
 @dataclass
@@ -45,26 +53,51 @@ class Transcript:
     removed_hallucination: int
     removed_repeat: int
     elapsed_sec: float
+    speaker_count: int = 0  # 화자 분리로 찾은 사람 수. 0이면 분리하지 않음
+
+    @property
+    def has_speakers(self) -> bool:
+        return any(s.speaker for s in self.segments)
 
     @property
     def text(self) -> str:
         return " ".join(s.text for s in self.segments)
 
+    def speaker_turns(self) -> list[tuple[float, str | None, str]]:
+        """같은 화자가 이어 말한 구간을 하나로 묶은 (시작 시각, 화자, 내용) 목록."""
+        turns: list[tuple[float, str | None, list[str]]] = []
+        for s in self.segments:
+            if turns and turns[-1][1] == s.speaker:
+                turns[-1][2].append(s.text)
+            else:
+                turns.append((s.start, s.speaker, [s.text]))
+        return [(start, spk, " ".join(texts)) for start, spk, texts in turns]
+
+    def labeled_text(self) -> str:
+        """Claude에 넘길 전사문. 화자 분리를 했으면 '[mm:ss] 화자 1: …' 줄로 만든다."""
+        if not self.has_speakers:
+            return self.text
+        return "\n".join(f"[{_fmt_mmss(t)}] {spk or '화자 ?'}: {text}" for t, spk, text in self.speaker_turns())
+
     def to_json(self) -> dict:
         return {
-            "segments": [s.__dict__ for s in self.segments],
+            "segments": [{"start": s.start, "end": s.end, "text": s.text, "speaker": s.speaker} for s in self.segments],
             "removed_hallucination": self.removed_hallucination,
             "removed_repeat": self.removed_repeat,
             "elapsed_sec": self.elapsed_sec,
+            "speaker_count": self.speaker_count,
         }
 
     @classmethod
     def from_json(cls, data: dict) -> "Transcript":
         return cls(
-            segments=[Segment(**s) for s in data["segments"]],
+            segments=[
+                Segment(float(s["start"]), float(s["end"]), s["text"], s.get("speaker")) for s in data["segments"]
+            ],
             removed_hallucination=data.get("removed_hallucination", 0),
             removed_repeat=data.get("removed_repeat", 0),
             elapsed_sec=data.get("elapsed_sec", 0.0),
+            speaker_count=data.get("speaker_count", 0),
         )
 
 
@@ -90,7 +123,7 @@ def clean_segments(raw: list[dict]) -> tuple[list[Segment], int, int]:
         if _is_hallucination(text):
             removed_h += 1
             continue
-        candidates.append(Segment(float(s["start"]), float(s["end"]), text))
+        candidates.append(Segment(float(s["start"]), float(s["end"]), text, words=s.get("words") or None))
 
     # 같은 내용이 연속되는 구간을 묶는다
     kept: list[Segment] = []
